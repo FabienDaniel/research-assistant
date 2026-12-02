@@ -10,6 +10,22 @@ Thanks for your interest in the research assistant. See the [README](README.md) 
 - Node.js and npm, for the web UI
 - An OpenAI API key
 
+## Quick start with Docker
+
+With Docker and a `.env` file (see below), one command runs Oracle, the API and the built UI on http://localhost:8000:
+
+```bash
+docker compose up --build
+```
+
+To work inside the containers, with the API reloading on Python changes and the Vite dev server on http://localhost:5173:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+```
+
+Running tests and getting editor completion still need the host setup below.
+
 ## Setup
 
 Clone the repository and install the Python dependencies, including the dev group (pytest, httpx, pre-commit):
@@ -30,10 +46,10 @@ ORACLE_PASSWORD=...
 
 `ORACLE_PASSWORD` sets the admin password of the Oracle container. It must match the `admin_password` default of `setup_oracle_database()` in `research_assistant/db/setup.py`, or database setup fails at startup.
 
-Start Oracle Free 23 and wait until the logs show `DATABASE IS READY TO USE!`:
+Start Oracle Free 23 alone and wait until the logs show `DATABASE IS READY TO USE!`:
 
 ```bash
-docker compose up -d
+docker compose up -d oracle
 docker logs -f oracle-free
 ```
 

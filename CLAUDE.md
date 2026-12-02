@@ -9,7 +9,7 @@ A memory-aware agentic research assistant (derived from a DeepLearning.AI course
 ## Commands
 
 ```bash
-docker compose up -d              # Oracle Free 23 (container: oracle-free, port 1521, service FREEPDB1)
+docker compose up -d oracle       # Oracle Free 23 only (container: oracle-free, port 1521, service FREEPDB1)
 docker logs -f oracle-free        # wait for "DATABASE IS READY TO USE!"
 uv run python -m research_assistant          # interactive session, resumes existing memory
 uv run python -m research_assistant --reset  # drop all memory tables first
@@ -19,6 +19,9 @@ uvx ruff@0.17.0 check .           # same ruff version as the pre-commit hook
 uv run python -m research_assistant.web      # FastAPI on 127.0.0.1:8000 (API under /api)
 cd frontend && npm install && npm run dev    # Vite on :5173, proxies /api to :8000
 cd frontend && npm test                      # Vitest
+
+docker compose up --build                    # Oracle + backend image serving API and built UI on :8000
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build  # dev: mounted source, uvicorn --reload, Vite on :5173
 ```
 
 There is no build step. `L5.ipynb` is the original notebook and still imports the removed `helper.py`, so it no longer runs as-is.
@@ -32,8 +35,8 @@ There is no build step. `L5.ipynb` is the original notebook and still imports th
   - `bootstrap.py`: `connect()` (load `.env`, Oracle setup, app connection) and `build_agent(conn)`, shared by the CLI and the web server.
   - `agent.py`: `ResearchAgent`, whose `answer(query, thread_id, on_event=None)` runs one turn. `on_event` receives one dict per step (`context`, `offload`, `tools`, `iteration`, `tool_call`, `answer`).
   - `settings.py`: `AgentSettings` (Pydantic, with bounds) holds every user-tunable value: agent, summary and entity models, max iterations, tools per query, tool result limit, offload threshold. Stored as JSON in the `AGENT_SETTINGS` key/value table, which is not in `ALL_TABLES`, so `--reset` keeps it.
-  - `web/`: FastAPI app (`app.py` `create_app`, `routes.py`). Builds the connection and agent once at startup. `POST /api/threads/{id}/turns` streams `on_event` dicts as server-sent events and ends with `done`. Only one turn runs at a time (409 otherwise). `/api/settings` serves values plus the JSON schema the UI builds its form from.
-  - `config.py`: `.env` loading, warning/log suppression, Oracle connection constants. The package `__init__.py` imports it so its warnings filter applies before torch/HuggingFace load.
+  - `web/`: FastAPI app (`app.py` `create_app`, `routes.py`). Builds the connection and agent once at startup. `POST /api/threads/{id}/turns` streams `on_event` dicts as server-sent events and ends with `done`. Only one turn runs at a time (409 otherwise). `/api/settings` serves values plus the JSON schema the UI builds its form from. When `frontend/dist` (or `FRONTEND_DIST`) holds a build, `create_app` also serves it at `/` with an `index.html` fallback for client routes. Unknown `/api` paths stay JSON 404s. `WEB_HOST` / `WEB_PORT` set the bind address.
+  - `config.py`: `.env` loading, warning/log suppression, Oracle connection constants (`ORACLE_DSN` overridable by environment variable). The package `__init__.py` imports it so its warnings filter applies before torch/HuggingFace load.
   - `db/`: `setup.py` (admin bootstrap, VECTOR user, ASSM tablespace), `connection.py` (connect with retries), `schema.py` (table names, SQL table and vector index creation, `drop_tables`), `diagnostics.py` (vector object listing and cleanup).
   - `memory/`: `manager.py` (`MemoryManager`, `list_threads`), `stores.py` (`build_memory_manager`).
   - `tools/`: `toolbox.py` (`Toolbox`, `ToolMetadata`), `common.py` (arXiv and time tools), `summary_tools.py` (`expand_summary`, `summarize_and_store`).
@@ -73,6 +76,9 @@ Defined as closures inside `register_common_tools` / `register_summary_tools` in
 - Oracle credentials are hardcoded, not read from `.env`. `setup_oracle_database()` connects as `system` with its default admin password and creates user `VECTOR` / `VectorPwd_2025`, defined in `config.py`. `ORACLE_PASSWORD` in `.env` must match the admin default in `research_assistant/db/setup.py` or setup fails.
 - `setup_oracle_database()` runs on every start and is meant to be idempotent. It picks an ASSM tablespace to avoid ORA-43853 on vector indexes.
 - Embeddings run locally via `sentence-transformers/paraphrase-mpnet-base-v2` (HuggingFace), which pulls torch.
+- `docker compose up` without a service name now also builds and starts the backend. Use `docker compose up -d oracle` for the host workflow.
+- The Docker image ignores the cu118 torch in `uv.lock`. The `Dockerfile` exports the lock, drops `torch`, `triton` and `nvidia-*`, installs torch 2.7.1 from the CPU index, then the rest with `--no-deps`. Keep the torch version there in step with the lock.
+- In the dev override, each backend reload reruns startup (Oracle setup, embedding model load), takes a few seconds and cuts an in-flight turn. Dependency changes need `docker compose build`.
 
 ## Prompts
 
