@@ -42,15 +42,17 @@ def sse_events(response):
 
 
 @pytest.fixture
-def make_client(monkeypatch):
+def make_client(monkeypatch, tmp_path):
     monkeypatch.setattr(
         routes, "list_threads", lambda conn, table: [(THREAD, 2, datetime(2026, 1, 1, 10, 1))]
     )
 
-    def make(agent=None, conn=None):
+    def make(agent=None, conn=None, frontend_dist=None):
         agent = agent or FakeAgent()
         conn = conn or FakeSettingsConn()
-        return TestClient(create_app(startup=lambda: (conn, agent)))
+        # Point at an empty dir by default so a local frontend build cannot change API behaviour.
+        dist = frontend_dist or tmp_path / "no-build"
+        return TestClient(create_app(startup=lambda: (conn, agent), frontend_dist=dist))
 
     return make
 
@@ -135,3 +137,41 @@ def test_invalid_settings_patch_is_rejected(make_client, patch):
     with make_client(conn=conn) as client:
         assert client.patch("/api/settings", json=patch).status_code == 422
     assert conn.rows == {}
+
+
+@pytest.fixture
+def frontend_build(tmp_path):
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<html>app shell</html>")
+    (dist / "assets" / "app.js").write_text("console.log('app')")
+    return dist
+
+
+@pytest.mark.parametrize("path", ["/", "/t/thread-1", "/settings"])
+def test_frontend_routes_get_the_app_shell(make_client, frontend_build, path):
+    with make_client(frontend_dist=frontend_build) as client:
+        response = client.get(path)
+
+    assert response.status_code == 200
+    assert response.text == "<html>app shell</html>"
+
+
+def test_frontend_assets_are_served(make_client, frontend_build):
+    with make_client(frontend_dist=frontend_build) as client:
+        assert client.get("/assets/app.js").text == "console.log('app')"
+
+
+def test_api_keeps_working_next_to_the_frontend(make_client, frontend_build):
+    with make_client(frontend_dist=frontend_build) as client:
+        assert client.get("/api/threads").status_code == 200
+        response = client.get("/api/unknown")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Not Found"}
+
+
+def test_without_a_build_only_the_api_is_served(make_client):
+    with make_client() as client:
+        assert client.get("/").status_code == 404
+        assert client.get("/api/threads").status_code == 200

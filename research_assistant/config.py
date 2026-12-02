@@ -8,7 +8,7 @@ warnings.filterwarnings("ignore")
 logging.getLogger("huggingface_hub").setLevel(logging.ERROR)
 logging.getLogger("transformers").setLevel(logging.ERROR)
 
-ORACLE_DSN = "127.0.0.1:1521/FREEPDB1"
+ORACLE_DSN = os.getenv("ORACLE_DSN", "127.0.0.1:1521/FREEPDB1")
 ORACLE_PROGRAM = "devrel.deeplearning.course_1"
 VECTOR_USER = "VECTOR"
 VECTOR_PASSWORD = "VectorPwd_2025"
