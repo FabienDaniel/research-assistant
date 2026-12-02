@@ -85,6 +85,17 @@ class MemoryManager:
             """, {"thread_id": thread_id, "limit": limit})
             return list(reversed(cur.fetchall()))
 
+    def read_thread_messages(self, thread_id: str) -> list[tuple]:
+        """Read every (role, content, timestamp, summary_id) row of a thread, summarized or not, oldest first."""
+        with self.conn.cursor() as cur:
+            cur.execute(f"""
+                SELECT role, content, timestamp, summary_id FROM {self.conversation_table}
+                WHERE thread_id = :thread_id
+                ORDER BY timestamp ASC
+            """, {"thread_id": str(thread_id)})
+            # CLOB content arrives as a LOB handle that is only readable while the connection is open.
+            return [(role, str(content), ts, summary_id) for role, content, ts, summary_id in cur.fetchall()]
+
     def mark_as_summarized(self, thread_id: str, summary_id: str):
         """Mark all unsummarized messages in a thread as summarized."""
         thread_id = str(thread_id)
