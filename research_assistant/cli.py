@@ -1,6 +1,5 @@
 import argparse
 from collections.abc import Sequence
-from datetime import datetime
 
 from research_assistant.agent import SEPARATOR, ResearchAgent
 from research_assistant.bootstrap import build_agent, connect
@@ -9,7 +8,7 @@ from research_assistant.db.schema import (
     CONVERSATIONAL_TABLE,
     drop_tables,
 )
-from research_assistant.memory.manager import list_threads
+from research_assistant.memory.manager import list_threads, new_thread_id
 
 EXIT_COMMANDS = {"stop", "exit", "quit"}
 
@@ -46,7 +45,7 @@ def select_thread(conn) -> str:
     except (EOFError, KeyboardInterrupt):
         choice = ""
 
-    thread_id = choice or datetime.now().strftime("%Y%m%d-%H%M%S")
+    thread_id = choice or new_thread_id()
     known = {str(t[0]) for t in threads}
     print(f"➡️ Using thread {thread_id}" + ("" if thread_id in known else " (new)"))
     return thread_id

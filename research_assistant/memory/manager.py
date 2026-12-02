@@ -21,6 +21,10 @@ def list_threads(conn, table_name):
         return cur.fetchall()
 
 
+def new_thread_id() -> str:
+    return datetime.now().strftime("%Y%m%d-%H%M%S")
+
+
 class MemoryManager:
     """
     A simplified memory manager for AI agents using Oracle AI Database.
