@@ -13,11 +13,15 @@ docker compose up -d              # Oracle Free 23 (container: oracle-free, port
 docker logs -f oracle-free        # wait for "DATABASE IS READY TO USE!"
 uv run python -m research_assistant          # interactive session, resumes existing memory
 uv run python -m research_assistant --reset  # drop all memory tables first
-uv run pytest                     # agent loop tests, no Oracle or OpenAI needed
+uv run pytest                     # agent, settings and web API tests, no Oracle or OpenAI needed
 uvx ruff@0.17.0 check .           # same ruff version as the pre-commit hook
+
+uv run python -m research_assistant.web      # FastAPI on 127.0.0.1:8000 (API under /api)
+cd frontend && npm install && npm run dev    # Vite on :5173, proxies /api to :8000
+cd frontend && npm test                      # Vitest
 ```
 
-There is no build step. `pre-commit run --all-files` fails on this machine because pre-commit 4.7 needs a newer git than 2.25.1. `L5.ipynb` is the original notebook and still imports the removed `helper.py`, so it no longer runs as-is.
+There is no build step. `L5.ipynb` is the original notebook and still imports the removed `helper.py`, so it no longer runs as-is.
 
 `.env` needs `OPENAI_API_KEY` and `ORACLE_PASSWORD` (read by docker-compose). `research_assistant.config.load_env()` loads it via python-dotenv.
 
@@ -25,7 +29,10 @@ There is no build step. `pre-commit run --all-files` fails on this machine becau
 
 - `research_assistant/`: everything lives here, one topic per module.
   - `cli.py`: entry point (`__main__.py` calls `main`). Connects to Oracle, wires the agent, runs the interactive thread-selection REPL.
-  - `agent.py`: `ResearchAgent`, whose `answer(query, thread_id)` runs one turn.
+  - `bootstrap.py`: `connect()` (load `.env`, Oracle setup, app connection) and `build_agent(conn)`, shared by the CLI and the web server.
+  - `agent.py`: `ResearchAgent`, whose `answer(query, thread_id, on_event=None)` runs one turn. `on_event` receives one dict per step (`context`, `offload`, `tools`, `iteration`, `tool_call`, `answer`).
+  - `settings.py`: `AgentSettings` (Pydantic, with bounds) holds every user-tunable value: agent, summary and entity models, max iterations, tools per query, tool result limit, offload threshold. Stored as JSON in the `AGENT_SETTINGS` key/value table, which is not in `ALL_TABLES`, so `--reset` keeps it.
+  - `web/`: FastAPI app (`app.py` `create_app`, `routes.py`). Builds the connection and agent once at startup. `POST /api/threads/{id}/turns` streams `on_event` dicts as server-sent events and ends with `done`. Only one turn runs at a time (409 otherwise). `/api/settings` serves values plus the JSON schema the UI builds its form from.
   - `config.py`: `.env` loading, warning/log suppression, Oracle connection constants. The package `__init__.py` imports it so its warnings filter applies before torch/HuggingFace load.
   - `db/`: `setup.py` (admin bootstrap, VECTOR user, ASSM tablespace), `connection.py` (connect with retries), `schema.py` (table names, SQL table and vector index creation, `drop_tables`), `diagnostics.py` (vector object listing and cleanup).
   - `memory/`: `manager.py` (`MemoryManager`, `list_threads`), `stores.py` (`build_memory_manager`).
@@ -46,10 +53,16 @@ Seven Oracle tables, named in `db/schema.py` (`ALL_TABLES`):
 ### Agent turn (`ResearchAgent.answer`)
 
 1. Assemble a partitioned context with `build_memory_context` (`context/segments.py`).
-2. Estimate tokens (`len // 4` against `MODEL_TOKEN_LIMITS`). Above 80%, `offload_to_summary` compresses into `SUMMARY_MEMORY` and leaves summary IDs in context. The agent can call `expand_summary(id)` to recover detail.
-3. Tools are retrieved semantically per query (`memory_manager.read_toolbox(query, k=5)`), not passed in full. A tool only reaches the model if its stored description matches the query.
-4. OpenAI Chat Completions loop (`gpt-5-mini`, max 10 iterations). Tool results over 3000 chars are truncated for the LLM. The full output goes to `TOOL_LOG_MEMORY`.
+2. Estimate tokens (`len // 4` against `MODEL_TOKEN_LIMITS`). Above the offload threshold (80% by default), `offload_to_summary` compresses into `SUMMARY_MEMORY` and leaves summary IDs in context. The agent can call `expand_summary(id)` to recover detail.
+3. Tools are retrieved semantically per query (`memory_manager.read_toolbox(query, k=tools_per_query)`), not passed in full. A tool only reaches the model if its stored description matches the query.
+4. OpenAI Chat Completions loop (`gpt-5-mini`, max 10 iterations by default). Tool results over 3000 chars (default) are truncated for the LLM. The full output goes to `TOOL_LOG_MEMORY`.
 5. Afterwards the workflow, entities and assistant reply are written back to memory.
+
+Every tunable in steps 2 to 4 comes from `AgentSettings`. The web server loads stored settings at the start of each turn. The CLI loads them once at startup.
+
+### Web UI (`frontend/`)
+
+React 18 + Vite 6, plain JSX, react-router, lucide-react, react-markdown. Design copied from JobNavigator (`~/Projects/job-search-assistant/JobNavigator/frontend`): its Paper palette and fonts as CSS custom properties in `src/theme.css` (a palette layer and a semantic layer), primitives in `src/ui.jsx`. Screens read semantic tokens only and never hard-code a colour, font or radius. `src/api.js` is the fetch client and SSE parser. Screens: `Chat.jsx` (history, composer, live steps), `Settings.jsx` (built from the settings schema, saves on change), `Home.jsx`.
 
 ### Tools
 

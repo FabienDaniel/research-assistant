@@ -15,3 +15,14 @@ then launch the upp via
 uv run python -m research_assistant
 ```
 
+
+## Web UI
+
+The web UI covers everything the CLI does (threads, questions, live agent steps) and also lets you change the model settings. Start the API, then the frontend:
+
+```bash
+uv run python -m research_assistant.web      # API on http://127.0.0.1:8000
+cd frontend && npm install && npm run dev    # UI on http://localhost:5173
+```
+
+Settings (agent, summary and entity models, max iterations, tools per query, tool result limit, offload threshold) are stored in Oracle and apply from the next question. `--reset` clears memory but keeps them.
