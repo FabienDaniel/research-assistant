@@ -1,6 +1,8 @@
 # Model token limits (for context management)
 MODEL_TOKEN_LIMITS = {
     "gpt-5": 256000,
+    "gpt-5-mini": 256000,
+    "gpt-5-nano": 256000,
 }
 
 

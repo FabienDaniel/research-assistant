@@ -7,6 +7,7 @@ requires-python = ">=3.11"
 dependencies = [
     "arxiv>=4.0.1",
     "datasets>=5.0.1",
+    "fastapi>=0.165.0",
     "jinja2>=3.1.6",
     "langchain>=1.3.14",
     "langchain-community>=0.4.2",
@@ -21,6 +22,7 @@ dependencies = [
     "sentence-transformers>=5.7.0",
     "tavily-python>=0.7.27",
     "torch<=2.7.1",
+    "uvicorn[standard]>=0.55.0",
 ]
 
 # Driver 520.61.05 caps at CUDA 11.8. Default PyPI torch is a cu12 build needing driver >= 525.
@@ -43,6 +45,7 @@ pythonpath = ["."]
 
 [dependency-groups]
 dev = [
+    "httpx>=0.28.1",
     "pre-commit>=4.7.0",
     "pytest>=8",
 ]

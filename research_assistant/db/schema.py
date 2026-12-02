@@ -7,6 +7,8 @@ TOOLBOX_TABLE = "TOOLBOX_MEMORY"
 ENTITY_TABLE = "ENTITY_MEMORY"
 SUMMARY_TABLE = "SUMMARY_MEMORY"
 TOOL_LOG_TABLE = "TOOL_LOG_MEMORY"
+# Not in ALL_TABLES, so --reset clears memory but keeps the user's settings.
+SETTINGS_TABLE = "AGENT_SETTINGS"
 
 ALL_TABLES = [
     CONVERSATIONAL_TABLE,
@@ -125,6 +127,24 @@ def create_tool_log_table(conn, table_name: str = "TOOL_LOG_MEMORY"):
 
     conn.commit()
     print(f"  ✅ Table {table_name} created successfully with indexes")
+    return table_name
+
+
+def create_settings_table(conn, table_name: str = SETTINGS_TABLE):
+    """Create the key/value table for agent settings, unless it already exists."""
+    if table_exists(conn, table_name):
+        return table_name
+
+    with conn.cursor() as cur:
+        cur.execute(f"""
+            CREATE TABLE {table_name} (
+                setting_key VARCHAR2(100) PRIMARY KEY,
+                setting_value VARCHAR2(4000) NOT NULL
+            )
+        """)
+
+    conn.commit()
+    print(f"  ✅ Table {table_name} created")
     return table_name
 
 

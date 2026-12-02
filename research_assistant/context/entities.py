@@ -3,7 +3,7 @@ import json as json_lib
 from research_assistant.prompts import render_prompt
 
 
-def extract_entities(text: str, llm_client) -> list[dict]:
+def extract_entities(text: str, llm_client, model: str = "gpt-5") -> list[dict]:
     """Use LLM to extract entities (people, places, systems) from text."""
     if not text or len(text.strip()) < 5:
         return []
@@ -12,7 +12,7 @@ def extract_entities(text: str, llm_client) -> list[dict]:
 
     try:
         response = llm_client.chat.completions.create(
-            model="gpt-5",
+            model=model,
             messages=[{"role": "user", "content": prompt}],
             max_completion_tokens=2000,
         )

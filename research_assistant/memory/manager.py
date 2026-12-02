@@ -21,6 +21,10 @@ def list_threads(conn, table_name):
         return cur.fetchall()
 
 
+def new_thread_id() -> str:
+    return datetime.now().strftime("%Y%m%d-%H%M%S")
+
+
 class MemoryManager:
     """
     A simplified memory manager for AI agents using Oracle AI Database.
@@ -84,6 +88,17 @@ class MemoryManager:
                 FETCH FIRST :limit ROWS ONLY
             """, {"thread_id": thread_id, "limit": limit})
             return list(reversed(cur.fetchall()))
+
+    def read_thread_messages(self, thread_id: str) -> list[tuple]:
+        """Read every (role, content, timestamp, summary_id) row of a thread, summarized or not, oldest first."""
+        with self.conn.cursor() as cur:
+            cur.execute(f"""
+                SELECT role, content, timestamp, summary_id FROM {self.conversation_table}
+                WHERE thread_id = :thread_id
+                ORDER BY timestamp ASC
+            """, {"thread_id": str(thread_id)})
+            # CLOB content arrives as a LOB handle that is only readable while the connection is open.
+            return [(role, str(content), ts, summary_id) for role, content, ts, summary_id in cur.fetchall()]
 
     def mark_as_summarized(self, thread_id: str, summary_id: str):
         """Mark all unsummarized messages in a thread as summarized."""

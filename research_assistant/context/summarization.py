@@ -102,8 +102,13 @@ def summarise_context_window(
     return {"id": summary_id, "description": description, "summary": summary}
 
 
-def offload_to_summary(context: str, memory_manager, llm_client, thread_id: str | None = None) -> tuple[
-    str, list[dict]]:
+def offload_to_summary(
+        context: str,
+        memory_manager,
+        llm_client,
+        thread_id: str | None = None,
+        model: str = "gpt-5",
+) -> tuple[str, list[dict]]:
     """
     Simple context compaction:
     - If thread_id is provided, summarize unsummarized conversation units for that thread.
@@ -113,9 +118,11 @@ def offload_to_summary(context: str, memory_manager, llm_client, thread_id: str 
     raw_context = (context or "").strip()
 
     if thread_id is not None:
-        result = summarize_conversation(thread_id, memory_manager, llm_client)
+        result = summarize_conversation(thread_id, memory_manager, llm_client, model=model)
     else:
-        result = summarise_context_window(raw_context, memory_manager, llm_client, thread_id=thread_id)
+        result = summarise_context_window(
+            raw_context, memory_manager, llm_client, model=model, thread_id=thread_id
+        )
 
     if result.get("status") == "nothing_to_summarize":
         return raw_context, []
@@ -170,7 +177,7 @@ def offload_to_summary(context: str, memory_manager, llm_client, thread_id: str 
     return compact_context, [result]
 
 
-def summarize_conversation(thread_id: str, memory_manager, llm_client) -> dict:
+def summarize_conversation(thread_id: str, memory_manager, llm_client, model: str = "gpt-5") -> dict:
     """
     Summarize all unsummarized messages in a thread and mark them.
 
@@ -205,7 +212,9 @@ def summarize_conversation(thread_id: str, memory_manager, llm_client) -> dict:
     if not transcript:
         return {"status": "nothing_to_summarize"}
 
-    result = summarise_context_window(transcript, memory_manager, llm_client, thread_id=thread_id)
+    result = summarise_context_window(
+        transcript, memory_manager, llm_client, model=model, thread_id=thread_id
+    )
     if result.get("status") == "nothing_to_summarize":
         return result
 

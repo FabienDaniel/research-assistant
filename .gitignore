@@ -17,3 +17,7 @@ wheels/
 
 # miscelleaneous
 nohup.*
+
+# Frontend
+frontend/node_modules
+frontend/dist

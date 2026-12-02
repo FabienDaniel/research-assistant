@@ -1,4 +1,5 @@
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import oracledb
@@ -11,16 +12,18 @@ from research_assistant.context.usage import calculate_context_usage
 from research_assistant.memory.manager import MemoryManager
 from research_assistant.prompts import load_prompt
 from research_assistant.rendering import render_markdown
+from research_assistant.settings import AgentSettings
 from research_assistant.tools.toolbox import Toolbox
 
-MODEL = "gpt-5-mini"
-MAX_ITERATIONS = 10
-TOOLS_PER_QUERY = 5
-OFFLOAD_THRESHOLD_PERCENT = 80
-MAX_TOOL_RESULT_CHARS = 3000
 ARG_DISPLAY_CHARS = 50
 RESULT_DISPLAY_CHARS = 200
 SEPARATOR = "=" * 50
+
+EventHandler = Callable[[dict], None]
+
+
+def _ignore_event(event: dict) -> None:
+    pass
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -56,19 +59,27 @@ class ResearchAgent:
     llm_client: OpenAI
     memory: MemoryManager
     toolbox: Toolbox
+    settings: AgentSettings = field(default_factory=AgentSettings)
     system_prompt: str = field(default_factory=lambda: load_prompt("agent_system"))
 
-    def answer(self, query: str, thread_id: str) -> str:
-        """Run one full agent turn and return the final answer."""
-        context = self._build_context(query, thread_id)
+    def answer(self, query: str, thread_id: str, on_event: EventHandler | None = None) -> str:
+        """Run one full agent turn and return the final answer.
 
-        tools = self.toolbox.schemas_for(query, k=TOOLS_PER_QUERY)
-        print(f"🔧 Tools: {[tool['function']['name'] for tool in tools]}")
+        on_event receives one dict per step, keyed by "type": context, offload, tools, iteration,
+        tool_call, answer. It runs in the caller's thread, between steps.
+        """
+        emit = on_event or _ignore_event
+        context = self._build_context(query, thread_id, emit)
+
+        tools = self.toolbox.schemas_for(query, k=self.settings.tools_per_query)
+        tool_names = [tool["function"]["name"] for tool in tools]
+        print(f"🔧 Tools: {tool_names}")
+        emit({"type": "tools", "names": tool_names})
 
         self.memory.write_conversational_memory(query, "user", thread_id)
         self._remember_entities(query)
 
-        final_answer, steps = self._run_loop(context, tools, thread_id)
+        final_answer, steps = self._run_loop(context, tools, thread_id, emit)
 
         if steps:
             self.memory.write_workflow(query, steps, final_answer)
@@ -78,30 +89,35 @@ class ResearchAgent:
         print(f"\n{SEPARATOR}\n💬 ANSWER:")
         render_markdown(final_answer)
         print(SEPARATOR)
+        emit({"type": "answer", "text": final_answer})
         return final_answer
 
-    def _build_context(self, query: str, thread_id: str) -> str:
+    def _build_context(self, query: str, thread_id: str, emit: EventHandler) -> str:
         """Assemble the context window, offloading conversation to summaries when it is too full."""
         print(f"\n{SEPARATOR}")
         print("🧠 BUILDING CONTEXT...")
 
         memory_context = build_memory_context(self.memory, query, thread_id)
 
-        usage = calculate_context_usage(memory_context)
+        usage = calculate_context_usage(memory_context, self.settings.model)
         print(f"📊 Context: {usage['percent']}% ({usage['tokens']}/{usage['max']} tokens)")
+        emit({"type": "context", **usage})
 
-        if usage["percent"] > OFFLOAD_THRESHOLD_PERCENT:
-            print(f"⚠️ Context >{OFFLOAD_THRESHOLD_PERCENT}% - offloading conversation context to summary memory...")
+        threshold = self.settings.offload_threshold_percent
+        if usage["percent"] > threshold:
+            print(f"⚠️ Context >{threshold}% - offloading conversation context to summary memory...")
             memory_context, summaries = offload_to_summary(
                 memory_context,
                 self.memory,
                 self.llm_client,
                 thread_id=thread_id,
+                model=self.settings.summary_model,
             )
             if summaries:
                 print(f"🧾 Created {len(summaries)} summary reference(s): {[s['id'] for s in summaries]}")
-            usage = calculate_context_usage(memory_context)
+            usage = calculate_context_usage(memory_context, self.settings.model)
             print(f"📊 After offload: {usage['percent']}% ({usage['tokens']}/{usage['max']} tokens)")
+            emit({"type": "offload", "summary_ids": [s["id"] for s in summaries], **usage})
 
         # The question goes in after the usage check so offloading can never summarize it away.
         context = f"# Question\n{query}\n\n{memory_context}"
@@ -112,18 +128,20 @@ class ResearchAgent:
 
     def _remember_entities(self, text: str) -> None:
         try:
-            for entity in extract_entities(text, self.llm_client):
+            for entity in extract_entities(text, self.llm_client, self.settings.entity_model):
                 self.memory.write_entity(entity["name"], entity["type"], entity["description"])
         except oracledb.Error as e:
             print(f"⚠️ Entity write failed: {e}")
 
     def _complete(self, messages: list[dict], tools: list[dict]):
-        kwargs = {"model": MODEL, "messages": messages}
+        kwargs = {"model": self.settings.model, "messages": messages}
         if tools:
             kwargs |= {"tools": tools, "tool_choice": "auto"}
         return self.llm_client.chat.completions.create(**kwargs).choices[0].message
 
-    def _run_loop(self, context: str, tools: list[dict], thread_id: str) -> tuple[str, list[str]]:
+    def _run_loop(
+        self, context: str, tools: list[dict], thread_id: str, emit: EventHandler
+    ) -> tuple[str, list[str]]:
         """Call the LLM and its tools until it answers. Returns the answer and the tool steps taken."""
         messages = [
             {"role": "system", "content": self.system_prompt},
@@ -132,8 +150,10 @@ class ResearchAgent:
         steps = []
 
         print("\n🤖 AGENT LOOP")
-        for iteration in range(1, MAX_ITERATIONS + 1):
+        max_iterations = self.settings.max_iterations
+        for iteration in range(1, max_iterations + 1):
             print(f"\n--- Iteration {iteration} ---")
+            emit({"type": "iteration", "n": iteration})
             message = self._complete(messages, tools)
 
             if not message.tool_calls:
@@ -142,14 +162,14 @@ class ResearchAgent:
 
             messages.append(_assistant_message(message))
             for call in message.tool_calls:
-                step, tool_message = self._run_tool_call(call, iteration, thread_id)
+                step, tool_message = self._run_tool_call(call, iteration, thread_id, emit)
                 steps.append(step)
                 messages.append(tool_message)
 
-        print(f"\n⚠️ WARNING: Max iterations ({MAX_ITERATIONS}) reached without final answer")
+        print(f"\n⚠️ WARNING: Max iterations ({max_iterations}) reached without final answer")
         return "I was unable to complete the request within the allowed iterations.", steps
 
-    def _run_tool_call(self, call, iteration: int, thread_id: str) -> tuple[str, dict]:
+    def _run_tool_call(self, call, iteration: int, thread_id: str, emit: EventHandler) -> tuple[str, dict]:
         """Run and log one tool call. Returns its workflow step and the message for the LLM."""
         name = call.function.name
         # Unparseable arguments are logged and displayed as the raw string the model sent.
@@ -181,13 +201,23 @@ class ResearchAgent:
         )
 
         result_for_llm = result
-        if len(result) > MAX_TOOL_RESULT_CHARS:
+        limit = self.settings.max_tool_result_chars
+        if len(result) > limit:
             result_for_llm = (
-                result[:MAX_TOOL_RESULT_CHARS]
+                result[:limit]
                 + f"\n\n[Truncated for context. Full output saved in TOOL_LOG_MEMORY as log_id: {log_id}]"
             )
 
-        print(f"   → {_truncate(result_for_llm, RESULT_DISPLAY_CHARS)}")
+        result_preview = _truncate(result_for_llm, RESULT_DISPLAY_CHARS)
+        print(f"   → {result_preview}")
+        emit({
+            "type": "tool_call",
+            "name": name,
+            "args": args_display,
+            "status": status,
+            "result_preview": result_preview,
+            "log_id": log_id,
+        })
         step = f"{name}({args_display}) → {status}"
         return step, {"role": "tool", "tool_call_id": call.id, "content": result_for_llm}
 
