@@ -1,0 +1,83 @@
+/* Design tokens, taken from JobNavigator's default "Paper" light theme (its theme.css).
+   Two layers: the palette holds raw colours, the semantic layer names what components read.
+   Components only read semantic names, and only ui.jsx and this file may hold a literal colour. */
+
+.ra {
+  /* palette */
+  --bg:#fcfbf7; --surface:#ffffff; --surface-2:#f6f4ee; --line:#e2ddd0; --line-soft:#eeeae0;
+  --line-strong:#c9c3b4; --edge:#8a826e;
+  --text:#1b1a16; --text-2:#57534a; --muted:#6d6862;
+  --accent:#3f6b52; --accent-ink:#ffffff; --accent-soft:#eaf1eb; --hover-soft:#f4f8f5;
+  --ring-accent:rgba(63,107,82,.22);
+  --good:#3f6b52; --warn:#9a5b28; --warn-soft:#f6eee4; --bad:#9c3b30; --bad-soft:#f7ecea;
+  --rail:#22211c; --rail-text:#a8a396; --rail-dim:#948d7a; --rail-accent:#8dbb9f;
+  --rail-line:#2e2c24; --rail-ink:#f6f3ea;
+  --rail-active:rgba(255,255,255,.045); --rail-hover:rgba(255,255,255,.06);
+  --serif:'Newsreader',Georgia,serif;
+  --sans:'Public Sans',system-ui,sans-serif;
+  --mono:'JetBrains Mono',ui-monospace,monospace;
+
+  /* type */
+  --font-body:var(--sans); --font-display:var(--serif); --font-mono:var(--mono);
+  --t-12:12px; --t-12-5:12.5px; --t-13:13px; --t-13-5:13.5px; --t-14:14px; --t-15:15px;
+  --t-16:16px; --t-18:18px; --t-22:22px; --t-30:30px;
+
+  /* radii */
+  --radius-mark:3px; --radius-field:6px; --radius-row:7px; --radius-card:9px;
+  --radius-menu:10px; --radius-control:99px; --radius-round:99px;
+
+  /* buttons */
+  --btn-primary-bg:var(--accent); --btn-primary-ink:var(--accent-ink);
+  --btn-primary-hover-bg:#355c46;
+  --btn-primary-disabled-bg:var(--line); --btn-primary-disabled-ink:var(--muted);
+  --btn-secondary-bg:var(--surface); --btn-secondary-ink:var(--text-2); --btn-secondary-border:var(--edge);
+  --btn-ghost-ink:var(--text-2); --btn-ghost-hover-bg:var(--surface-2);
+
+  /* fields */
+  --input-bg:var(--surface-2); --input-border:var(--line-strong); --input-border-hover:var(--text-2);
+  --input-border-focus:var(--accent); --input-ring-focus:0 0 0 3px var(--ring-accent);
+  --input-ink:var(--text); --input-placeholder:var(--muted);
+  --input-border-error:var(--bad); --input-ring-error:0 0 0 2px var(--bad-soft);
+
+  /* rows, cards */
+  --row-hover:var(--surface-2); --row-selected:var(--surface-2);
+  --card-bg:var(--surface); --card-border:var(--line);
+
+  /* chat */
+  --bubble-user-bg:var(--accent-soft); --bubble-user-border:#cfe0d4;
+  --bubble-assistant-bg:var(--surface); --bubble-assistant-border:var(--line);
+  --code-bg:var(--surface-2);
+
+  font-family:var(--font-body); color:var(--text); background:var(--bg);
+  -webkit-font-smoothing:antialiased; font-size:var(--t-14); line-height:20px;
+}
+
+/* Hover and focus live here because an inline style always wins over a :hover rule otherwise. */
+.ra-btn-primary:hover { background:var(--btn-primary-hover-bg) !important; }
+.ra-btn-secondary:hover { border-color:var(--text-2) !important; color:var(--text) !important; }
+.ra-btn-ghost:hover { background:var(--btn-ghost-hover-bg) !important; color:var(--text) !important; }
+.ra-field:hover { border-color:var(--input-border-hover) !important; }
+.ra-field:focus { outline:none; border-color:var(--input-border-focus) !important; box-shadow:var(--input-ring-focus); }
+.ra-field::placeholder { color:var(--input-placeholder); }
+.ra-field[aria-invalid="true"] { border-color:var(--input-border-error) !important; box-shadow:var(--input-ring-error); }
+.ra-rail-item:hover { background:var(--rail-hover); color:var(--rail-ink) !important; }
+.ra-rail-item[aria-current="page"] { background:var(--rail-active); color:var(--rail-ink) !important; box-shadow:inset 3px 0 0 var(--rail-accent); }
+.ra-row:hover { background:var(--row-hover); }
+
+@keyframes ra-spin { to { transform:rotate(360deg) } }
+
+/* Rendered markdown in answers. */
+.ra-md > :first-child { margin-top:0 }
+.ra-md > :last-child { margin-bottom:0 }
+.ra-md p, .ra-md ul, .ra-md ol, .ra-md pre, .ra-md blockquote { margin:0 0 10px }
+.ra-md ul { list-style:disc; padding-left:20px }
+.ra-md ol { list-style:decimal; padding-left:20px }
+.ra-md li { margin:2px 0 }
+.ra-md h1, .ra-md h2, .ra-md h3 { font-family:var(--font-display); font-weight:500; margin:14px 0 6px; line-height:24px }
+.ra-md h1 { font-size:var(--t-18) } .ra-md h2 { font-size:var(--t-16) } .ra-md h3 { font-size:var(--t-15) }
+.ra-md a { color:var(--accent); text-decoration:underline }
+.ra-md code { font-family:var(--font-mono); font-size:var(--t-12-5); background:var(--code-bg); border-radius:var(--radius-mark); padding:1px 4px }
+.ra-md pre { background:var(--code-bg); border-radius:var(--radius-field); padding:10px 12px; overflow-x:auto }
+.ra-md pre code { padding:0; background:none }
+.ra-md blockquote { border-left:3px solid var(--line-strong); padding-left:10px; color:var(--text-2) }
+.ra-md strong { font-weight:600 }
