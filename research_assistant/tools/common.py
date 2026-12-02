@@ -1,6 +1,7 @@
 import json as json_lib
 from datetime import UTC, datetime
 
+from research_assistant.settings import AgentSettings
 from research_assistant.tools.summary_tools import register_summary_tools
 
 
@@ -9,6 +10,7 @@ def register_common_tools(
         memory_manager,
         knowledge_base_table: str = "SEMANTIC_MEMORY",
         include_summary_tools: bool = True,
+        settings_provider=AgentSettings,
 ):
     """
     Register common tools that should be available across all lessons.
@@ -24,6 +26,7 @@ def register_common_tools(
         memory_manager: The MemoryManager instance for storing data
         knowledge_base_table: Name of the knowledge base table
         include_summary_tools: If True, also registers summary tools
+        settings_provider: Returns the current AgentSettings, read by the summary tools on each run
 
     Returns:
         dict: Dictionary of registered tool names to their functions
@@ -167,6 +170,7 @@ def register_common_tools(
             toolbox=toolbox,
             memory_manager=memory_manager,
             llm_client=toolbox.llm_client,
+            settings_provider=settings_provider,
         )
         registered_tools.update(summary_tools)
 

@@ -11,13 +11,9 @@ from research_assistant.context.usage import calculate_context_usage
 from research_assistant.memory.manager import MemoryManager
 from research_assistant.prompts import load_prompt
 from research_assistant.rendering import render_markdown
+from research_assistant.settings import AgentSettings
 from research_assistant.tools.toolbox import Toolbox
 
-MODEL = "gpt-5-mini"
-MAX_ITERATIONS = 10
-TOOLS_PER_QUERY = 5
-OFFLOAD_THRESHOLD_PERCENT = 80
-MAX_TOOL_RESULT_CHARS = 3000
 ARG_DISPLAY_CHARS = 50
 RESULT_DISPLAY_CHARS = 200
 SEPARATOR = "=" * 50
@@ -56,13 +52,14 @@ class ResearchAgent:
     llm_client: OpenAI
     memory: MemoryManager
     toolbox: Toolbox
+    settings: AgentSettings = field(default_factory=AgentSettings)
     system_prompt: str = field(default_factory=lambda: load_prompt("agent_system"))
 
     def answer(self, query: str, thread_id: str) -> str:
         """Run one full agent turn and return the final answer."""
         context = self._build_context(query, thread_id)
 
-        tools = self.toolbox.schemas_for(query, k=TOOLS_PER_QUERY)
+        tools = self.toolbox.schemas_for(query, k=self.settings.tools_per_query)
         print(f"🔧 Tools: {[tool['function']['name'] for tool in tools]}")
 
         self.memory.write_conversational_memory(query, "user", thread_id)
@@ -87,20 +84,22 @@ class ResearchAgent:
 
         memory_context = build_memory_context(self.memory, query, thread_id)
 
-        usage = calculate_context_usage(memory_context)
+        usage = calculate_context_usage(memory_context, self.settings.model)
         print(f"📊 Context: {usage['percent']}% ({usage['tokens']}/{usage['max']} tokens)")
 
-        if usage["percent"] > OFFLOAD_THRESHOLD_PERCENT:
-            print(f"⚠️ Context >{OFFLOAD_THRESHOLD_PERCENT}% - offloading conversation context to summary memory...")
+        threshold = self.settings.offload_threshold_percent
+        if usage["percent"] > threshold:
+            print(f"⚠️ Context >{threshold}% - offloading conversation context to summary memory...")
             memory_context, summaries = offload_to_summary(
                 memory_context,
                 self.memory,
                 self.llm_client,
                 thread_id=thread_id,
+                model=self.settings.summary_model,
             )
             if summaries:
                 print(f"🧾 Created {len(summaries)} summary reference(s): {[s['id'] for s in summaries]}")
-            usage = calculate_context_usage(memory_context)
+            usage = calculate_context_usage(memory_context, self.settings.model)
             print(f"📊 After offload: {usage['percent']}% ({usage['tokens']}/{usage['max']} tokens)")
 
         # The question goes in after the usage check so offloading can never summarize it away.
@@ -112,13 +111,13 @@ class ResearchAgent:
 
     def _remember_entities(self, text: str) -> None:
         try:
-            for entity in extract_entities(text, self.llm_client):
+            for entity in extract_entities(text, self.llm_client, self.settings.entity_model):
                 self.memory.write_entity(entity["name"], entity["type"], entity["description"])
         except oracledb.Error as e:
             print(f"⚠️ Entity write failed: {e}")
 
     def _complete(self, messages: list[dict], tools: list[dict]):
-        kwargs = {"model": MODEL, "messages": messages}
+        kwargs = {"model": self.settings.model, "messages": messages}
         if tools:
             kwargs |= {"tools": tools, "tool_choice": "auto"}
         return self.llm_client.chat.completions.create(**kwargs).choices[0].message
@@ -132,7 +131,8 @@ class ResearchAgent:
         steps = []
 
         print("\n🤖 AGENT LOOP")
-        for iteration in range(1, MAX_ITERATIONS + 1):
+        max_iterations = self.settings.max_iterations
+        for iteration in range(1, max_iterations + 1):
             print(f"\n--- Iteration {iteration} ---")
             message = self._complete(messages, tools)
 
@@ -146,7 +146,7 @@ class ResearchAgent:
                 steps.append(step)
                 messages.append(tool_message)
 
-        print(f"\n⚠️ WARNING: Max iterations ({MAX_ITERATIONS}) reached without final answer")
+        print(f"\n⚠️ WARNING: Max iterations ({max_iterations}) reached without final answer")
         return "I was unable to complete the request within the allowed iterations.", steps
 
     def _run_tool_call(self, call, iteration: int, thread_id: str) -> tuple[str, dict]:
@@ -181,9 +181,10 @@ class ResearchAgent:
         )
 
         result_for_llm = result
-        if len(result) > MAX_TOOL_RESULT_CHARS:
+        limit = self.settings.max_tool_result_chars
+        if len(result) > limit:
             result_for_llm = (
-                result[:MAX_TOOL_RESULT_CHARS]
+                result[:limit]
                 + f"\n\n[Truncated for context. Full output saved in TOOL_LOG_MEMORY as log_id: {log_id}]"
             )
 

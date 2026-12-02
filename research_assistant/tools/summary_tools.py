@@ -3,9 +3,10 @@ from research_assistant.context.summarization import (
     summarise_context_window,
     summarize_conversation,
 )
+from research_assistant.settings import AgentSettings
 
 
-def register_summary_tools(toolbox, memory_manager, llm_client):
+def register_summary_tools(toolbox, memory_manager, llm_client, settings_provider=AgentSettings):
     """
     Register summary-related tools with the toolbox.
 
@@ -13,6 +14,8 @@ def register_summary_tools(toolbox, memory_manager, llm_client):
         toolbox: The Toolbox instance to register tools with
         memory_manager: MemoryManager instance for memory operations
         llm_client: OpenAI client for LLM calls
+        settings_provider: Returns the current AgentSettings. Called on each tool run so a changed
+            summary model applies without re-registering the tools.
 
     Returns:
         dict of registered tool functions
@@ -46,7 +49,9 @@ def register_summary_tools(toolbox, memory_manager, llm_client):
         - Provide `text` to summarize arbitrary content.
         """
         if thread_id:
-            result = summarize_conversation(thread_id, memory_manager, llm_client)
+            result = summarize_conversation(
+                thread_id, memory_manager, llm_client, model=settings_provider().summary_model
+            )
             if result.get("status") == "nothing_to_summarize":
                 return f"No unsummarized messages found for thread {thread_id}."
             return f"Stored as [Summary ID: {result['id']}] {result['description']}"
@@ -55,7 +60,9 @@ def register_summary_tools(toolbox, memory_manager, llm_client):
         if not text:
             return "Provide `thread_id` (preferred) or non-empty `text` to summarize."
 
-        result = summarise_context_window(text, memory_manager, llm_client)
+        result = summarise_context_window(
+            text, memory_manager, llm_client, model=settings_provider().summary_model
+        )
         if result.get("status") == "nothing_to_summarize":
             return "No content to summarize."
         return f"Stored as [Summary ID: {result['id']}] {result['description']}"

@@ -10,9 +10,10 @@ from research_assistant.config import (
     load_env,
 )
 from research_assistant.db.connection import connect_to_oracle
-from research_assistant.db.schema import KNOWLEDGE_BASE_TABLE
+from research_assistant.db.schema import KNOWLEDGE_BASE_TABLE, create_settings_table
 from research_assistant.db.setup import setup_oracle_database
 from research_assistant.memory.stores import build_memory_manager
+from research_assistant.settings import load_settings
 from research_assistant.tools.common import register_common_tools
 from research_assistant.tools.toolbox import Toolbox
 
@@ -37,7 +38,12 @@ def build_agent(conn) -> ResearchAgent:
 
     memory = build_memory_manager(conn, embedding_model)
     toolbox = Toolbox(memory, llm_client, embedding_model)
-    register_common_tools(toolbox, memory, KNOWLEDGE_BASE_TABLE)
+    create_settings_table(conn)
+    register_common_tools(
+        toolbox, memory, KNOWLEDGE_BASE_TABLE, settings_provider=lambda: load_settings(conn)
+    )
     print("✅ MemoryManager and Toolbox initialized")
 
-    return ResearchAgent(llm_client=llm_client, memory=memory, toolbox=toolbox)
+    return ResearchAgent(
+        llm_client=llm_client, memory=memory, toolbox=toolbox, settings=load_settings(conn)
+    )
