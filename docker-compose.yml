@@ -8,8 +8,26 @@ services:
       ORACLE_PASSWORD: ${ORACLE_PASSWORD}
     volumes:
       - oracle-free-data:/opt/oracle/oradata
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  backend:
+    build: .
+    env_file: .env
+    environment:
+      ORACLE_DSN: oracle:1521/FREEPDB1
+    depends_on:
+      oracle:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    volumes:
+      - hf-cache:/cache/hf
 
 volumes:
   oracle-free-data:
-
-  
+  hf-cache:

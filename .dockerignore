@@ -1,0 +1,11 @@
+.git
+.claude
+.env
+.venv
+.pytest_cache
+.ruff_cache
+**/__pycache__
+frontend/node_modules
+frontend/dist
+L5.ipynb
+nohup.*
