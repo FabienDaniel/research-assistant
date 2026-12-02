@@ -246,3 +246,42 @@ def test_custom_settings_drive_the_loop():
     assert len(llm.agent_calls) == 2
     assert {call["model"] for call in llm.agent_calls} == {"gpt-5-nano"}
     assert last_tool_message(llm)["content"].startswith("y" * 200 + "\n\n[Truncated")
+
+
+def test_events_follow_the_turn_in_order():
+    def lookup(topic: str) -> str:
+        return "facts"
+
+    agent, _, _ = make_agent(
+        [tool_call("lookup", json.dumps({"topic": "memory"})), answer("Done.")],
+        tools=[lookup],
+    )
+    events = []
+
+    agent.answer("Q", THREAD, on_event=events.append)
+
+    assert [e["type"] for e in events] == ["context", "tools", "iteration", "tool_call", "iteration", "answer"]
+    assert events[0].keys() >= {"percent", "tokens", "max"}
+    assert events[3] == {
+        "type": "tool_call",
+        "name": "lookup",
+        "args": {"topic": "memory"},
+        "status": "success",
+        "result_preview": "facts",
+        "log_id": "log-1",
+    }
+    assert events[-1] == {"type": "answer", "text": "Done."}
+
+
+def test_offload_emits_its_summary_ids(monkeypatch):
+    monkeypatch.setattr(
+        agent_module, "offload_to_summary", lambda *a, **k: ("compact context", [{"id": "summary-1"}])
+    )
+    memory = FakeMemory(conversation_rows=[("user", "x" * 900_000, datetime(2026, 1, 1))])
+    agent, _, _ = make_agent([answer("Done.")], memory=memory)
+    events = []
+
+    agent.answer("Q", THREAD, on_event=events.append)
+
+    offload = next(e for e in events if e["type"] == "offload")
+    assert offload["summary_ids"] == ["summary-1"]
