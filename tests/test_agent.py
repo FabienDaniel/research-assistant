@@ -7,15 +7,12 @@ from types import SimpleNamespace
 import pytest
 
 from research_assistant import agent as agent_module
-from research_assistant.agent import (
-    MAX_ITERATIONS,
-    MAX_TOOL_RESULT_CHARS,
-    MODEL,
-    ResearchAgent,
-)
+from research_assistant.agent import ResearchAgent
+from research_assistant.settings import AgentSettings
 from research_assistant.tools.toolbox import Toolbox
 
 THREAD = "thread-1"
+DEFAULTS = AgentSettings()
 
 
 def answer(text):
@@ -30,13 +27,14 @@ def tool_call(name, arguments="{}", call_id="call-1"):
 class FakeLLM:
     """Plays back scripted agent replies. Entity extraction calls use another model and get no entities."""
 
-    def __init__(self, script):
+    def __init__(self, script, agent_model):
         self.script = iter(script)
+        self.agent_model = agent_model
         self.agent_calls = []
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
 
     def _create(self, **kwargs):
-        if kwargs["model"] != MODEL:
+        if kwargs["model"] != self.agent_model:
             return SimpleNamespace(choices=[SimpleNamespace(message=answer("[]"))])
         self.agent_calls.append(copy.deepcopy(kwargs))
         return SimpleNamespace(choices=[SimpleNamespace(message=next(self.script))])
@@ -81,13 +79,14 @@ class FakeMemory:
         self.workflows.append((query, steps, final_answer))
 
 
-def make_agent(script, tools=(), memory=None):
+def make_agent(script, tools=(), memory=None, settings=DEFAULTS):
     memory = memory or FakeMemory()
-    llm = FakeLLM(script)
+    llm = FakeLLM(script, settings.model)
     toolbox = Toolbox(memory, llm, embedding_function=None)
     for tool in tools:
         toolbox.register_tool(tool)
-    return ResearchAgent(llm_client=llm, memory=memory, toolbox=toolbox), llm, memory
+    agent = ResearchAgent(llm_client=llm, memory=memory, toolbox=toolbox, settings=settings)
+    return agent, llm, memory
 
 
 def last_tool_message(llm):
@@ -162,7 +161,7 @@ def test_unusable_arguments_are_logged_as_failed_and_the_loop_continues(raw_args
 
 
 def test_long_result_is_truncated_for_the_model_but_logged_in_full():
-    full_output = "x" * (MAX_TOOL_RESULT_CHARS + 1)
+    full_output = "x" * (DEFAULTS.max_tool_result_chars + 1)
 
     def dump() -> str:
         return full_output
@@ -172,7 +171,7 @@ def test_long_result_is_truncated_for_the_model_but_logged_in_full():
     agent.answer("Q", THREAD)
 
     sent = last_tool_message(llm)["content"]
-    assert sent.startswith("x" * MAX_TOOL_RESULT_CHARS + "\n\n[Truncated")
+    assert sent.startswith("x" * DEFAULTS.max_tool_result_chars + "\n\n[Truncated")
     assert "log_id: log-1" in sent
     assert memory.tool_logs[0]["result"] == full_output
 
@@ -186,7 +185,7 @@ def test_max_iterations_returns_the_fallback_answer():
     final_answer = agent.answer("Q", THREAD)
 
     assert final_answer == "I was unable to complete the request within the allowed iterations."
-    assert len(llm.agent_calls) == MAX_ITERATIONS
+    assert len(llm.agent_calls) == DEFAULTS.max_iterations
     assert memory.messages[-1] == ("assistant", final_answer, THREAD)
 
 
@@ -214,8 +213,8 @@ def test_summarize_and_store_defaults_to_the_active_thread():
 def test_full_context_is_offloaded_and_the_question_is_kept(monkeypatch):
     offloaded = []
 
-    def fake_offload(context, memory, llm_client, thread_id):
-        offloaded.append(thread_id)
+    def fake_offload(context, memory, llm_client, thread_id, model):
+        offloaded.append((thread_id, model))
         return "compact context", [{"id": "summary-1"}]
 
     monkeypatch.setattr(agent_module, "offload_to_summary", fake_offload)
@@ -224,7 +223,7 @@ def test_full_context_is_offloaded_and_the_question_is_kept(monkeypatch):
 
     agent.answer("Keep this question", THREAD)
 
-    assert offloaded == [THREAD]
+    assert offloaded == [(THREAD, DEFAULTS.summary_model)]
     assert llm.agent_calls[0]["messages"][1]["content"] == "# Question\nKeep this question\n\ncompact context"
 
 
@@ -233,3 +232,56 @@ def test_small_context_is_not_offloaded(monkeypatch):
     agent, _, _ = make_agent([answer("Done.")])
 
     assert agent.answer("Q", THREAD) == "Done."
+
+
+def test_custom_settings_drive_the_loop():
+    def lookup() -> str:
+        return "y" * 300
+
+    settings = AgentSettings(model="gpt-5-nano", max_iterations=2, max_tool_result_chars=200)
+    agent, llm, _ = make_agent(repeat(tool_call("lookup")), tools=[lookup], settings=settings)
+
+    agent.answer("Q", THREAD)
+
+    assert len(llm.agent_calls) == 2
+    assert {call["model"] for call in llm.agent_calls} == {"gpt-5-nano"}
+    assert last_tool_message(llm)["content"].startswith("y" * 200 + "\n\n[Truncated")
+
+
+def test_events_follow_the_turn_in_order():
+    def lookup(topic: str) -> str:
+        return "facts"
+
+    agent, _, _ = make_agent(
+        [tool_call("lookup", json.dumps({"topic": "memory"})), answer("Done.")],
+        tools=[lookup],
+    )
+    events = []
+
+    agent.answer("Q", THREAD, on_event=events.append)
+
+    assert [e["type"] for e in events] == ["context", "tools", "iteration", "tool_call", "iteration", "answer"]
+    assert events[0].keys() >= {"percent", "tokens", "max"}
+    assert events[3] == {
+        "type": "tool_call",
+        "name": "lookup",
+        "args": {"topic": "memory"},
+        "status": "success",
+        "result_preview": "facts",
+        "log_id": "log-1",
+    }
+    assert events[-1] == {"type": "answer", "text": "Done."}
+
+
+def test_offload_emits_its_summary_ids(monkeypatch):
+    monkeypatch.setattr(
+        agent_module, "offload_to_summary", lambda *a, **k: ("compact context", [{"id": "summary-1"}])
+    )
+    memory = FakeMemory(conversation_rows=[("user", "x" * 900_000, datetime(2026, 1, 1))])
+    agent, _, _ = make_agent([answer("Done.")], memory=memory)
+    events = []
+
+    agent.answer("Q", THREAD, on_event=events.append)
+
+    offload = next(e for e in events if e["type"] == "offload")
+    assert offload["summary_ids"] == ["summary-1"]
